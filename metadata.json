@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "kotpro"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Material 3 Expressive checklist widget for KDE Plasma 6",
+        "Icon": "view-pim-tasks",
+        "Id": "m3expressivetasks",
+        "License": "GPL-3.0-or-later",
+        "Name": "M3 Expressive Tasks",
+        "Version": "1.0.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
