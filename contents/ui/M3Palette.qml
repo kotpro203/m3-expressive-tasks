@@ -1,6 +1,7 @@
 import QtQuick
 
 // Material 3 Expressive tonal palette generated from a seed hue (0..1) + light/dark mode.
+// "textOn*" not "on*": an on<Name> property next to an existing <name> property is parsed as a handler and stays black.
 QtObject {
     id: palette
 
@@ -40,7 +41,7 @@ QtObject {
         ? Qt.hsla(seedHue, 0.78, 0.78, 1.0)
         : Qt.hsla(seedHue, 0.68, 0.42, 1.0)
 
-    readonly property color onPrimary: isDark
+    readonly property color textOnPrimary: isDark
         ? Qt.hsla(seedHue, 0.65, 0.15, 1.0)
         : "#FFFFFF"
 
@@ -48,7 +49,7 @@ QtObject {
         ? Qt.hsla(seedHue, 0.50, 0.28, 1.0)
         : Qt.hsla(seedHue, 0.85, 0.88, 1.0)
 
-    readonly property color onPrimaryContainer: isDark
+    readonly property color textOnPrimaryContainer: isDark
         ? Qt.hsla(seedHue, 0.85, 0.92, 1.0)
         : Qt.hsla(seedHue, 0.75, 0.18, 1.0)
 
@@ -57,16 +58,16 @@ QtObject {
         ? Qt.hsla(seedHue, 0.28, 0.25, 1.0)
         : Qt.hsla(seedHue, 0.40, 0.86, 1.0)
 
-    readonly property color onSecondaryContainer: isDark
+    readonly property color textOnSecondaryContainer: isDark
         ? Qt.hsla(seedHue, 0.45, 0.90, 1.0)
         : Qt.hsla(seedHue, 0.45, 0.20, 1.0)
 
     // Text & borders
-    readonly property color onSurface: isDark
+    readonly property color textOnSurface: isDark
         ? Qt.hsla(seedHue, 0.12, 0.93, 1.0)
         : Qt.hsla(seedHue, 0.16, 0.12, 1.0)
 
-    readonly property color onSurfaceVariant: isDark
+    readonly property color textOnSurfaceVariant: isDark
         ? Qt.hsla(seedHue, 0.12, 0.70, 1.0)
         : Qt.hsla(seedHue, 0.14, 0.36, 1.0)
 

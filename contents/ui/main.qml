@@ -25,6 +25,7 @@ PlasmoidItem {
     property bool watchInFlight: false
     property double localRev: 0
     property bool loaded: false
+    property bool fileCorrupt: false
     property string lastSyncedJson: ""
 
     readonly property string instanceTag: Math.floor(Math.random() * 1000000).toString(36)
@@ -126,7 +127,10 @@ PlasmoidItem {
                 applyTasks(clean)
             }
         } catch (e) {
-            console.warn("M3 Expressive Tasks: failed to parse tasks.json:", e)
+            // Warn once and back the broken file up on the next save instead of silently overwriting it.
+            root.lastSyncedJson = raw
+            root.fileCorrupt = true
+            console.warn("M3 Expressive Tasks: failed to parse tasks.json, will back it up to tasks.json.bak:", e)
         }
     }
 
@@ -155,13 +159,12 @@ PlasmoidItem {
         root.saveSeq += 1
         root.saveInFlight = true
         root.saveQueued = false
+        const backup = root.fileCorrupt ? "cp -f \"$f\" \"$f.bak\" && " : ""
+        root.fileCorrupt = false
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
-        const cmd = "python3 -c \"import base64, os, pathlib; "
-            + "p=pathlib.Path.home()/'.local/share/m3-expressive-tasks/tasks.json'; "
-            + "p.parent.mkdir(parents=True, exist_ok=True); "
-            + "t=p.with_name(f'tasks.{os.getpid()}.tmp'); "
-            + "t.write_bytes(base64.b64decode('" + b64 + "')); "
-            + "os.replace(t, p)\" #save-" + root.saveSeq
+        const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks.$$.tmp\"; "
+            + "mkdir -p \"$d\" && " + backup
+            + "printf %s '" + b64 + "' | base64 -d > \"$t\" && mv -f \"$t\" \"$f\" #save-" + root.saveSeq
         saveSource.connectSource(cmd)
     }
 
@@ -241,7 +244,7 @@ PlasmoidItem {
 
                     Text {
                         text: "Задачи"
-                        color: m3.onSurface
+                        color: m3.textOnSurface
                         font.pixelSize: 22
                         font.weight: Font.Bold
                         font.letterSpacing: -0.3
@@ -265,7 +268,7 @@ PlasmoidItem {
                             id: counterLabel
                             anchors.centerIn: parent
                             text: root.doneCount + " / " + tasksModel.count
-                            color: m3.onSecondaryContainer
+                            color: m3.textOnSecondaryContainer
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
                         }
@@ -293,7 +296,7 @@ PlasmoidItem {
                             radius: 9
                             color: m3.primary
                             border.width: 2
-                            border.color: root.paletteOpen ? m3.onPrimaryContainer : m3.surfaceContainer
+                            border.color: root.paletteOpen ? m3.textOnPrimaryContainer : m3.surfaceContainer
 
                             Behavior on color { ColorAnimation { duration: 200 } }
                         }
@@ -301,6 +304,7 @@ PlasmoidItem {
                         MouseArea {
                             id: colorToggleMouse
                             anchors.fill: parent
+                            hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.paletteOpen = !root.paletteOpen
                         }
@@ -405,6 +409,8 @@ PlasmoidItem {
 
                     displaced: Transition {
                         NumberAnimation { properties: "y"; duration: 240; easing.type: Easing.OutCubic }
+                        // Finish an interrupted add transition, otherwise the item stays half-faded.
+                        NumberAnimation { properties: "opacity,scale"; to: 1.0; duration: 200 }
                     }
 
                     // Empty state
@@ -412,7 +418,7 @@ PlasmoidItem {
                         anchors.centerIn: parent
                         visible: tasksModel.count === 0
                         text: "Пока пусто — добавь первую задачу"
-                        color: m3.onSurfaceVariant
+                        color: m3.textOnSurfaceVariant
                         font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
                     }
@@ -475,8 +481,6 @@ PlasmoidItem {
                                 Behavior on color { ColorAnimation { duration: 180 } }
                                 Behavior on border.color { ColorAnimation { duration: 180 } }
 
-                                onRadiusChanged: checkCanvas.requestPaint()
-
                                 SequentialAnimation {
                                     id: popAnim
                                     NumberAnimation { target: checkBox; property: "scale"; to: 1.18; duration: 110; easing.type: Easing.OutCubic }
@@ -501,7 +505,7 @@ PlasmoidItem {
                                         const ctx = getContext("2d")
                                         ctx.reset()
                                         if (!card.done) return
-                                        ctx.strokeStyle = m3.onPrimary
+                                        ctx.strokeStyle = m3.textOnPrimary
                                         ctx.lineWidth = 2.4
                                         ctx.lineCap = "round"
                                         ctx.lineJoin = "round"
@@ -514,7 +518,7 @@ PlasmoidItem {
 
                                     Connections {
                                         target: m3
-                                        function onOnPrimaryChanged() { checkCanvas.requestPaint() }
+                                        function onTextOnPrimaryChanged() { checkCanvas.requestPaint() }
                                     }
                                 }
                             }
@@ -522,7 +526,8 @@ PlasmoidItem {
                             Text {
                                 id: taskText
                                 text: card.text
-                                color: card.done ? m3.onSurfaceVariant : m3.onSurface
+                                textFormat: Text.PlainText
+                                color: card.done ? m3.textOnSurfaceVariant : m3.textOnSurface
                                 opacity: card.done ? 0.65 : 1.0
                                 font.pixelSize: 14
                                 font.weight: card.done ? Font.Normal : Font.Medium
@@ -551,7 +556,7 @@ PlasmoidItem {
                                 Text {
                                     anchors.centerIn: parent
                                     text: "×"
-                                    color: m3.onSurfaceVariant
+                                    color: m3.textOnSurfaceVariant
                                     font.pixelSize: 18
                                     font.weight: Font.Medium
                                 }
@@ -589,8 +594,8 @@ PlasmoidItem {
                             anchors.leftMargin: 14
                             anchors.rightMargin: 14
                             placeholderText: "Новая задача…"
-                            placeholderTextColor: m3.onSurfaceVariant
-                            color: m3.onSurface
+                            placeholderTextColor: m3.textOnSurfaceVariant
+                            color: m3.textOnSurface
                             font.pixelSize: 14
                             background: Item {}
                             verticalAlignment: TextInput.AlignVCenter
@@ -618,7 +623,7 @@ PlasmoidItem {
                         Text {
                             anchors.centerIn: parent
                             text: "+"
-                            color: m3.onPrimary
+                            color: m3.textOnPrimary
                             font.pixelSize: 22
                             font.weight: Font.Bold
                         }
