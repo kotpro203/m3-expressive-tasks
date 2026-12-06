@@ -1,6 +1,8 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
+import Qt.labs.folderlistmodel
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
@@ -10,9 +12,11 @@ PlasmoidItem {
     id: root
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
-    preferredRepresentation: fullRepresentation
+    preferredRepresentation: (Plasmoid.formFactor === PlasmaCore.Types.Horizontal || Plasmoid.formFactor === PlasmaCore.Types.Vertical)
+        ? compactRepresentation
+        : fullRepresentation
 
-    Layout.minimumWidth: 260
+    Layout.minimumWidth: 268
     Layout.minimumHeight: 240
     Layout.preferredWidth: 320
     Layout.preferredHeight: 400
@@ -20,16 +24,19 @@ PlasmoidItem {
     property bool paletteOpen: false
     property int doneCount: 0
     property int saveSeq: 0
+    property int readSeq: 0
+    property int saveEpoch: 0
+    property int pollEpoch: 0
     property bool saveInFlight: false
     property bool saveQueued: false
     property bool watchInFlight: false
-    property double localRev: 0
     property bool loaded: false
+    property bool dirReady: false
     property bool fileCorrupt: false
+    property double lastReadMs: 0
     property string lastSyncedJson: ""
 
     readonly property string instanceTag: Math.floor(Math.random() * 1000000).toString(36)
-    readonly property string readCmd: "cat \"$HOME/.local/share/m3-expressive-tasks/tasks.json\" 2>/dev/null || true #r-" + instanceTag
 
     readonly property bool systemIsDark: {
         const c = Kirigami.Theme.backgroundColor
@@ -82,6 +89,15 @@ PlasmoidItem {
     }
 
     function applyTasks(list) {
+        // Remove deleted rows in place so surviving delegates keep identity and slide smoothly.
+        let idx = 0
+        while (idx < tasksModel.count && idx < list.length && tasksModel.count > list.length) {
+            if (tasksModel.get(idx).text !== list[idx].text) {
+                tasksModel.remove(idx)
+            } else {
+                idx++
+            }
+        }
         const minLen = Math.min(tasksModel.count, list.length)
         for (let i = 0; i < minLen; i++) {
             const cur = tasksModel.get(i)
@@ -101,18 +117,15 @@ PlasmoidItem {
     function applyJson(raw) {
         if (raw === root.lastSyncedJson) return
         if (raw.length === 0) {
-            if (root.localRev > 0) return
             root.lastSyncedJson = ""
+            root.fileCorrupt = false
             applyTasks([])
             return
         }
         try {
             const parsed = JSON.parse(raw)
-            const rev = (typeof parsed.rev === "number" && isFinite(parsed.rev)) ? parsed.rev : 0
-            // Ignore stale reads from before our latest local save.
-            if (rev < root.localRev) return
-            if (rev > root.localRev) root.localRev = rev
             root.lastSyncedJson = raw
+            root.fileCorrupt = false
             if (typeof parsed.seedHue === "number" && isFinite(parsed.seedHue)) {
                 m3.seedHue = Math.max(0, Math.min(1, parsed.seedHue))
             }
@@ -142,8 +155,7 @@ PlasmoidItem {
     }
 
     function saveState() {
-        if (!root.loaded) return
-        if (root.saveInFlight) {
+        if (!root.loaded || root.saveInFlight) {
             root.saveQueued = true
             return
         }
@@ -152,35 +164,49 @@ PlasmoidItem {
             const it = tasksModel.get(i)
             items.push({ text: String(it.text), done: Boolean(it.done) })
         }
-        root.localRev = Math.max(root.localRev + 1, Date.now())
-        const payload = JSON.stringify({ rev: root.localRev, seedHue: m3.seedHue, tasks: items }, null, 2)
+        const payload = JSON.stringify({ seedHue: m3.seedHue, tasks: items }, null, 2)
+        root.saveEpoch += 1
         root.lastSyncedJson = payload
         const b64 = toUtf8Base64(payload)
         root.saveSeq += 1
         root.saveInFlight = true
         root.saveQueued = false
         const backup = root.fileCorrupt ? "cp -f \"$f\" \"$f.bak\" && " : ""
-        root.fileCorrupt = false
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
         const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks.$$.tmp\"; "
             + "mkdir -p \"$d\" && " + backup
-            + "printf %s '" + b64 + "' | base64 -d > \"$t\" && mv -f \"$t\" \"$f\" #save-" + root.saveSeq
+            + "printf %s '" + b64 + "' | base64 -d > \"$t\" && mv -f \"$t\" \"$f\" #save-" + root.instanceTag + "-" + root.saveSeq
         saveSource.connectSource(cmd)
     }
 
-    // Polls tasks.json every 400ms via QML Timer (Plasma5Support DataSource.interval is clamped by DataEngine).
-    // shortcut: 400ms cat poll instead of inotify, upgrade if instant sub-100ms sync is needed.
     function pollNow() {
         if (root.watchInFlight || root.saveInFlight || root.saveQueued) return
         root.watchInFlight = true
-        watchSource.connectSource(root.readCmd)
+        root.pollEpoch = root.saveEpoch
+        root.lastReadMs = Date.now()
+        root.readSeq += 1
+        const prep = root.dirReady ? "" : "mkdir -p \"$HOME/.local/share/m3-expressive-tasks\" && "
+        const cmd = prep + "cat \"$HOME/.local/share/m3-expressive-tasks/tasks.json\" 2>/dev/null || true #r-"
+            + root.instanceTag + "-" + root.readSeq
+        watchSource.connectSource(cmd)
+    }
+
+    // Event-driven sync via kernel inotify on the storage directory (zero background processes when idle).
+    // shortcut: FolderListModel only catches atomic rename/create/delete; HoverHandler covers in-place edits on hover.
+    FolderListModel {
+        id: dirWatcher
+        folder: root.dirReady
+            ? StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/share/m3-expressive-tasks"
+            : ""
+        nameFilters: ["tasks.json", "tasks.*.tmp"]
+        showDirs: false
+        onCountChanged: if (root.dirReady) syncDebounce.restart()
     }
 
     Timer {
-        interval: 400
-        running: true
-        repeat: true
-        triggeredOnStart: true
+        id: syncDebounce
+        interval: 40
+        repeat: false
         onTriggered: root.pollNow()
     }
 
@@ -192,10 +218,17 @@ PlasmoidItem {
         onNewData: function(sourceName, data) {
             watchSource.disconnectSource(sourceName)
             root.watchInFlight = false
-            if (root.saveInFlight || root.saveQueued) return
+            root.dirReady = true
+            if (!root.loaded) {
+                root.loaded = true
+                if (root.saveQueued) {
+                    root.saveState()
+                    return
+                }
+            }
+            if (root.pollEpoch !== root.saveEpoch || root.saveInFlight || root.saveQueued) return
             const raw = (data["stdout"] || "").trim()
             root.applyJson(raw)
-            root.loaded = true
         }
     }
 
@@ -205,16 +238,24 @@ PlasmoidItem {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            if (data["stderr"] && data["stderr"].trim().length > 0) {
-                console.warn("M3 Expressive Tasks save error:", data["stderr"])
+            const exitOk = data["exit code"] === 0 || data["exit code"] === undefined
+            if (!exitOk || (data["stderr"] && data["stderr"].trim().length > 0)) {
+                console.warn("M3 Expressive Tasks save error:", data["stderr"] || ("exit code " + data["exit code"]))
+                root.lastSyncedJson = ""
+            } else {
+                root.fileCorrupt = false
             }
             saveSource.disconnectSource(sourceName)
             root.saveInFlight = false
             if (root.saveQueued) {
                 root.saveState()
+            } else {
+                syncDebounce.restart()
             }
         }
     }
+
+    Component.onCompleted: pollNow()
 
     fullRepresentation: Item {
         anchors.fill: parent
@@ -228,6 +269,14 @@ PlasmoidItem {
             border.width: 1
             border.color: m3.outlineVariant
             clip: true
+
+            HoverHandler {
+                onHoveredChanged: {
+                    if (hovered && Date.now() - root.lastReadMs > 1000) {
+                        root.pollNow()
+                    }
+                }
+            }
 
             Behavior on color { ColorAnimation { duration: 240; easing.type: Easing.OutCubic } }
             Behavior on border.color { ColorAnimation { duration: 240; easing.type: Easing.OutCubic } }
@@ -271,6 +320,8 @@ PlasmoidItem {
                             color: m3.textOnSecondaryContainer
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
+
+                            Behavior on color { ColorAnimation { duration: 200 } }
                         }
                     }
 
@@ -318,7 +369,7 @@ PlasmoidItem {
                 // Expandable M3 Expressive color swatch bar
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: root.paletteOpen ? 46 : 0
+                    Layout.preferredHeight: root.paletteOpen ? 44 : 0
                     opacity: root.paletteOpen ? 1.0 : 0.0
                     clip: true
 
@@ -331,16 +382,16 @@ PlasmoidItem {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 23
+                        radius: 22
                         color: m3.surfaceContainerHigh
 
                         Behavior on color { ColorAnimation { duration: 220 } }
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 4
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 2
 
                             Repeater {
                                 model: m3.swatches
@@ -354,10 +405,10 @@ PlasmoidItem {
 
                                     Rectangle {
                                         anchors.centerIn: parent
-                                        width: selected ? 28 : 22
-                                        height: selected ? 28 : 22
+                                        width: selected ? 24 : 18
+                                        height: selected ? 24 : 18
                                         // M3 Expressive shape morphing: circle -> squircle when selected
-                                        radius: selected ? 9 : 11
+                                        radius: selected ? 8 : 9
                                         color: modelData.preview
                                         scale: swatchMouse.pressed ? 0.85 : 1.0
 
@@ -368,12 +419,12 @@ PlasmoidItem {
 
                                         Rectangle {
                                             anchors.centerIn: parent
-                                            width: 8
-                                            height: 8
-                                            radius: 4
+                                            width: 7
+                                            height: 7
+                                            radius: 3.5
                                             color: "#FFFFFF"
-                                            visible: selected
                                             opacity: selected ? 1.0 : 0.0
+                                            visible: opacity > 0.01
                                             Behavior on opacity { NumberAnimation { duration: 160 } }
                                         }
                                     }
@@ -381,9 +432,14 @@ PlasmoidItem {
                                     MouseArea {
                                         id: swatchMouse
                                         anchors.fill: parent
+                                        hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: root.selectHue(modelData.hue)
                                     }
+
+                                    QQC2.ToolTip.visible: swatchMouse.containsMouse
+                                    QQC2.ToolTip.text: modelData.name
+                                    QQC2.ToolTip.delay: 500
                                 }
                             }
                         }
@@ -416,11 +472,15 @@ PlasmoidItem {
                     // Empty state
                     Text {
                         anchors.centerIn: parent
+                        width: Math.max(0, parent.width - 24)
                         visible: tasksModel.count === 0
                         text: "Пока пусто — добавь первую задачу"
                         color: m3.textOnSurfaceVariant
                         font.pixelSize: 13
+                        wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
+
+                        Behavior on color { ColorAnimation { duration: 200 } }
                     }
 
                     delegate: Rectangle {
@@ -471,6 +531,8 @@ PlasmoidItem {
                                 id: checkBox
                                 width: 24
                                 height: 24
+                                Layout.preferredWidth: 24
+                                Layout.preferredHeight: 24
                                 radius: card.done ? 12 : 7
                                 color: card.done ? m3.primary : "transparent"
                                 border.width: card.done ? 0 : 2
@@ -489,22 +551,19 @@ PlasmoidItem {
 
                                 Connections {
                                     target: card
-                                    function onDoneChanged() {
-                                        popAnim.restart()
-                                        checkCanvas.requestPaint()
-                                    }
+                                    function onDoneChanged() { popAnim.restart() }
                                 }
 
                                 Canvas {
                                     id: checkCanvas
                                     anchors.fill: parent
                                     opacity: card.done ? 1.0 : 0.0
+                                    visible: opacity > 0.01
                                     Behavior on opacity { NumberAnimation { duration: 140 } }
 
                                     onPaint: {
                                         const ctx = getContext("2d")
                                         ctx.reset()
-                                        if (!card.done) return
                                         ctx.strokeStyle = m3.textOnPrimary
                                         ctx.lineWidth = 2.4
                                         ctx.lineCap = "round"
@@ -545,6 +604,8 @@ PlasmoidItem {
                                 id: delBtn
                                 width: 30
                                 height: 30
+                                Layout.preferredWidth: 30
+                                Layout.preferredHeight: 30
                                 radius: 15
                                 color: delMouse.containsMouse ? m3.surfaceContainerHighest : "transparent"
                                 opacity: (rowMouse.containsMouse || delMouse.containsMouse) ? 1.0 : 0.35
@@ -585,6 +646,7 @@ PlasmoidItem {
                         color: m3.surfaceContainerHighest
                         border.width: newTaskField.activeFocus ? 2 : 0
                         border.color: m3.primary
+                        clip: true
 
                         Behavior on color { ColorAnimation { duration: 220 } }
 
@@ -600,6 +662,7 @@ PlasmoidItem {
                             background: Item {}
                             verticalAlignment: TextInput.AlignVCenter
                             selectByMouse: true
+                            clip: true
 
                             onAccepted: {
                                 root.addTask(text)
@@ -612,6 +675,8 @@ PlasmoidItem {
                         id: addBtn
                         width: 44
                         height: 44
+                        Layout.preferredWidth: 44
+                        Layout.preferredHeight: 44
                         radius: addMouse.pressed ? 10 : 16
                         color: m3.primary
                         scale: addMouse.pressed ? 0.92 : 1.0
@@ -620,12 +685,22 @@ PlasmoidItem {
                         Behavior on color { ColorAnimation { duration: 200 } }
                         Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutBack } }
 
-                        Text {
+                        // Geometric "+" avoids font baseline offset
+                        Rectangle {
                             anchors.centerIn: parent
-                            text: "+"
+                            width: 14
+                            height: 2.4
+                            radius: 1.2
                             color: m3.textOnPrimary
-                            font.pixelSize: 22
-                            font.weight: Font.Bold
+                            Behavior on color { ColorAnimation { duration: 180 } }
+                        }
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 2.4
+                            height: 14
+                            radius: 1.2
+                            color: m3.textOnPrimary
+                            Behavior on color { ColorAnimation { duration: 180 } }
                         }
 
                         MouseArea {
