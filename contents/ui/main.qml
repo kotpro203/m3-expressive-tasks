@@ -13,7 +13,7 @@ PlasmoidItem {
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     preferredRepresentation: (Plasmoid.formFactor === PlasmaCore.Types.Horizontal || Plasmoid.formFactor === PlasmaCore.Types.Vertical)
-        ? compactRepresentation
+        ? null
         : fullRepresentation
 
     Layout.minimumWidth: 268
@@ -198,8 +198,8 @@ PlasmoidItem {
         folder: root.dirReady
             ? StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/share/m3-expressive-tasks"
             : ""
-        nameFilters: ["tasks.json", "tasks.*.tmp"]
         showDirs: false
+        showHidden: true
         onCountChanged: if (root.dirReady) syncDebounce.restart()
     }
 
@@ -219,13 +219,7 @@ PlasmoidItem {
             watchSource.disconnectSource(sourceName)
             root.watchInFlight = false
             root.dirReady = true
-            if (!root.loaded) {
-                root.loaded = true
-                if (root.saveQueued) {
-                    root.saveState()
-                    return
-                }
-            }
+            root.loaded = true
             if (root.pollEpoch !== root.saveEpoch || root.saveInFlight || root.saveQueued) return
             const raw = (data["stdout"] || "").trim()
             root.applyJson(raw)
@@ -264,6 +258,7 @@ PlasmoidItem {
         Rectangle {
             id: surface
             anchors.fill: parent
+            enabled: root.loaded
             radius: 32
             color: m3.surfaceContainer
             border.width: 1
