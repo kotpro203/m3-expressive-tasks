@@ -16,10 +16,7 @@ PlasmoidItem {
         ? null
         : fullRepresentation
 
-    Layout.minimumWidth: 268
-    Layout.minimumHeight: 240
-    Layout.preferredWidth: 320
-    Layout.preferredHeight: 400
+    onExpandedChanged: function(isExpanded) { if (isExpanded) root.pollNow() }
 
     property bool paletteOpen: false
     property int doneCount: 0
@@ -63,10 +60,11 @@ PlasmoidItem {
 
     function addTask(rawText) {
         const text = rawText.trim()
-        if (!text.length) return
+        if (!text.length) return false
         tasksModel.append({ text: text, done: false })
         recalcDone()
         saveState()
+        return true
     }
 
     function toggleTask(idx) {
@@ -175,7 +173,7 @@ PlasmoidItem {
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
         const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks.$$.tmp\"; "
             + "mkdir -p \"$d\" && " + backup
-            + "printf %s '" + b64 + "' | base64 -d > \"$t\" && mv -f \"$t\" \"$f\" #save-" + root.instanceTag + "-" + root.saveSeq
+            + "(printf %s '" + b64 + "' | base64 -d > \"$t\" && mv -f \"$t\" \"$f\") || { rm -f \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
         saveSource.connectSource(cmd)
     }
 
@@ -252,7 +250,10 @@ PlasmoidItem {
     Component.onCompleted: pollNow()
 
     fullRepresentation: Item {
-        anchors.fill: parent
+        Layout.minimumWidth: 268
+        Layout.minimumHeight: 240
+        Layout.preferredWidth: 320
+        Layout.preferredHeight: 400
 
         // Outer M3 Expressive container (Extra Large Increased: 32px radius)
         Rectangle {
@@ -325,8 +326,8 @@ PlasmoidItem {
                     // Color picker toggle button (morphs circle <-> squircle when open)
                     Rectangle {
                         id: colorToggleBtn
-                        width: 38
-                        height: 38
+                        Layout.preferredWidth: 38
+                        Layout.preferredHeight: 38
                         radius: root.paletteOpen ? 12 : 19
                         color: root.paletteOpen ? m3.primaryContainer : m3.surfaceContainerHigh
                         scale: colorToggleMouse.pressed ? 0.90 : 1.0
@@ -369,7 +370,11 @@ PlasmoidItem {
                     clip: true
 
                     Behavior on Layout.preferredHeight {
-                        NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.7 }
+                        NumberAnimation {
+                            duration: 280
+                            easing.type: root.paletteOpen ? Easing.OutBack : Easing.OutCubic
+                            easing.overshoot: 0.7
+                        }
                     }
                     Behavior on opacity {
                         NumberAnimation { duration: 180 }
@@ -636,7 +641,7 @@ PlasmoidItem {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 44
+                        Layout.preferredHeight: 44
                         radius: 22
                         color: m3.surfaceContainerHighest
                         border.width: newTaskField.activeFocus ? 2 : 0
@@ -660,16 +665,16 @@ PlasmoidItem {
                             clip: true
 
                             onAccepted: {
-                                root.addTask(text)
-                                text = ""
+                                if (root.addTask(text)) {
+                                    text = ""
+                                    Qt.callLater(function() { taskList.positionViewAtEnd() })
+                                }
                             }
                         }
                     }
 
                     Rectangle {
                         id: addBtn
-                        width: 44
-                        height: 44
                         Layout.preferredWidth: 44
                         Layout.preferredHeight: 44
                         radius: addMouse.pressed ? 10 : 16
@@ -703,8 +708,10 @@ PlasmoidItem {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                root.addTask(newTaskField.text)
-                                newTaskField.text = ""
+                                if (root.addTask(newTaskField.text)) {
+                                    newTaskField.text = ""
+                                    Qt.callLater(function() { taskList.positionViewAtEnd() })
+                                }
                                 newTaskField.forceActiveFocus()
                             }
                         }

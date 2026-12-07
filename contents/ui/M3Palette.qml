@@ -36,10 +36,10 @@ QtObject {
         ? Qt.hsla(seedHue, 0.18, 0.22, 1.0)
         : Qt.hsla(seedHue, 0.28, 0.86, 1.0)
 
-    // Primary expressive accent
+    // Primary expressive accent (darker L in yellow-green-cyan range for WCAG AA contrast with white in light mode)
     readonly property color primary: isDark
         ? Qt.hsla(seedHue, 0.78, 0.78, 1.0)
-        : Qt.hsla(seedHue, 0.68, 0.42, 1.0)
+        : Qt.hsla(seedHue, 0.68, (seedHue >= 0.08 && seedHue <= 0.55) ? 0.30 : 0.42, 1.0)
 
     readonly property color textOnPrimary: isDark
         ? Qt.hsla(seedHue, 0.65, 0.15, 1.0)
