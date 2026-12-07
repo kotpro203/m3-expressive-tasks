@@ -27,6 +27,7 @@ PlasmoidItem {
     property bool saveInFlight: false
     property bool saveQueued: false
     property bool watchInFlight: false
+    property bool watchQueued: false
     property bool loaded: false
     property bool dirReady: false
     property bool fileCorrupt: false
@@ -169,7 +170,7 @@ PlasmoidItem {
         root.saveSeq += 1
         root.saveInFlight = true
         root.saveQueued = false
-        const backup = root.fileCorrupt ? "cp -f \"$f\" \"$f.bak\" && " : ""
+        const backup = root.fileCorrupt ? "([ ! -e \"$f\" ] || cp -f \"$f\" \"$f.bak\") && " : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
         const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks.$$.tmp\"; "
             + "mkdir -p \"$d\" && " + backup
@@ -178,8 +179,13 @@ PlasmoidItem {
     }
 
     function pollNow() {
-        if (root.watchInFlight || root.saveInFlight || root.saveQueued) return
+        if (root.saveInFlight || root.saveQueued) return
+        if (root.watchInFlight) {
+            root.watchQueued = true
+            return
+        }
         root.watchInFlight = true
+        root.watchQueued = false
         root.pollEpoch = root.saveEpoch
         root.lastReadMs = Date.now()
         root.readSeq += 1
@@ -219,9 +225,14 @@ PlasmoidItem {
             root.watchInFlight = false
             root.dirReady = true
             root.loaded = true
-            if (root.pollEpoch !== root.saveEpoch || root.saveInFlight || root.saveQueued) return
-            const raw = (data["stdout"] || "").trim()
-            root.applyJson(raw)
+            if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
+                const raw = (data["stdout"] || "").trim()
+                root.applyJson(raw)
+            }
+            if (root.watchQueued) {
+                root.watchQueued = false
+                syncDebounce.restart()
+            }
         }
     }
 
