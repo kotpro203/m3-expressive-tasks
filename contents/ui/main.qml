@@ -199,6 +199,7 @@ PlasmoidItem {
         showDirs: false
         showHidden: true
         onCountChanged: if (root.dirReady) syncDebounce.restart()
+        onStatusChanged: if (root.dirReady && status === FolderListModel.Ready) syncDebounce.restart()
     }
 
     Timer {
