@@ -299,7 +299,9 @@ PlasmoidItem {
             console.warn("M3 Expressive Tasks: read timed out, recovering")
             root.watchInFlight = false
             root.loaded = true
-            if (root.watchQueued) {
+            if (root.saveQueued && !root.saveInFlight) {
+                root.saveState()
+            } else if (root.watchQueued) {
                 root.watchQueued = false
                 syncDebounce.restart()
             }
@@ -323,7 +325,9 @@ PlasmoidItem {
                 const raw = (data["stdout"] || "").trim()
                 root.applyJson(raw)
             }
-            if (root.watchQueued) {
+            if (root.saveQueued && !root.saveInFlight) {
+                root.saveState()
+            } else if (root.watchQueued) {
                 root.watchQueued = false
                 syncDebounce.restart()
             }
