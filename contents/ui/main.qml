@@ -215,15 +215,18 @@ PlasmoidItem {
         const isLast = idx === root.saveChunks.length - 1
         const chunk = root.saveChunks[idx]
         root.saveSeq += 1
-        const prep = isFirst ? "mkdir -p \"$d\" && " : ""
+        const resolve = "od=\"$HOME/.local/share/m3-expressive-tasks\"; d=\"$od\"; f=\"$d/tasks.json\"; sl=0; "
+            + "if [ -L \"$f\" ]; then sl=1; f=\"$(readlink -f -- \"$f\")\" || { echo 'broken tasks.json symlink' >&2; exit 1; }; d=\"$(dirname -- \"$f\")\"; fi; "
+            + "t=\"$d/tasks." + root.instanceTag + ".tmp\"; "
+        const prep = isFirst ? "mkdir -p -- \"$d\" && " : ""
         const guard = isLast ? "if [ -d \"$f\" ]; then echo 'tasks.json is a directory' >&2; exit 1; fi; if [ -e \"$f\" ] && [ ! -r \"$f\" ]; then echo 'tasks.json is not readable' >&2; exit 1; fi; " : ""
-        const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f \"$f\" \"$f.bak\") && " : ""
+        const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f -- \"$f\" \"$f.bak\") && " : ""
         const redir = isFirst ? "> \"$t\"" : ">> \"$t\""
-        const finalize = isLast ? " && mv -f \"$t\" \"$f\"" : ""
+        const nudge = isLast ? " && { [ \"$sl\" -eq 0 ] || { s=\"$od/.sync." + root.instanceTag + "\"; (: > \"$s\" && rm -f -- \"$s\") 2>/dev/null || true; }; }" : ""
+        const finalize = isLast ? " && mv -f -- \"$t\" \"$f\"" + nudge : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
-        const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks." + root.instanceTag + ".tmp\"; "
-            + prep + guard + backup
-            + "(printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
+        const cmd = resolve + prep + guard + backup
+            + "(printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f -- \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
         root.activeSaveCmd = cmd
         saveWatchdog.restart()
         saveSource.connectSource(cmd)
