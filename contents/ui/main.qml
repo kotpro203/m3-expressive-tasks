@@ -146,11 +146,33 @@ PlasmoidItem {
         }
     }
 
+    function escapeLoneSurrogates(str) {
+        let out = ""
+        let last = 0
+        for (let i = 0; i < str.length; i++) {
+            const c = str.charCodeAt(i)
+            if (c >= 0xD800 && c <= 0xDBFF) {
+                if (i + 1 < str.length) {
+                    const next = str.charCodeAt(i + 1)
+                    if (next >= 0xDC00 && next <= 0xDFFF) {
+                        i++
+                        continue
+                    }
+                }
+            } else if (c < 0xDC00 || c > 0xDFFF) {
+                continue
+            }
+            out += str.slice(last, i) + "\\u" + c.toString(16)
+            last = i + 1
+        }
+        return last === 0 ? str : out + str.slice(last)
+    }
+
     function toUtf8Base64(str) {
-        const utf8 = unescape(encodeURIComponent(str))
+        const utf8 = unescape(encodeURIComponent(escapeLoneSurrogates(str)))
         const bytes = new Uint8Array(utf8.length)
         for (let i = 0; i < utf8.length; i++) bytes[i] = utf8.charCodeAt(i)
-        return Qt.btoa(bytes.buffer)
+        return String(Qt.btoa(bytes.buffer))
     }
 
     function saveState() {
@@ -163,7 +185,7 @@ PlasmoidItem {
             const it = tasksModel.get(i)
             items.push({ text: String(it.text), done: Boolean(it.done) })
         }
-        const payload = JSON.stringify({ seedHue: m3.seedHue, tasks: items }, null, 2)
+        const payload = escapeLoneSurrogates(JSON.stringify({ seedHue: m3.seedHue, tasks: items }, null, 2))
         root.saveEpoch += 1
         root.lastSyncedJson = payload
         const b64 = toUtf8Base64(payload)
