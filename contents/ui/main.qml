@@ -96,7 +96,20 @@ PlasmoidItem {
         // Remove deleted rows in place so surviving delegates keep identity and slide smoothly.
         let idx = 0
         while (idx < tasksModel.count && idx < list.length && tasksModel.count > list.length) {
-            if (tasksModel.get(idx).text !== list[idx].text) {
+            const cur = tasksModel.get(idx)
+            const target = list[idx]
+            let shouldRemove = cur.text !== target.text
+            if (!shouldRemove && cur.done !== target.done) {
+                const maxLook = idx + (tasksModel.count - list.length)
+                for (let k = idx + 1; k <= maxLook; k++) {
+                    const cand = tasksModel.get(k)
+                    if (cand.text === target.text && cand.done === target.done) {
+                        shouldRemove = true
+                        break
+                    }
+                }
+            }
+            if (shouldRemove) {
                 tasksModel.remove(idx)
             } else {
                 idx++
