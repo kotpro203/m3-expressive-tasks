@@ -33,8 +33,12 @@ PlasmoidItem {
     property bool fileCorrupt: false
     property double lastReadMs: 0
     property string lastSyncedJson: ""
+    property var saveChunks: []
+    property int saveChunkIdx: 0
+    property string activeSaveCmd: ""
+    property string activeWatchCmd: ""
 
-    readonly property string instanceTag: Math.floor(Math.random() * 1000000).toString(36)
+    readonly property string instanceTag: Math.floor(Math.random() * 2147483647).toString(36)
 
     readonly property bool systemIsDark: {
         const c = Kirigami.Theme.backgroundColor
@@ -189,14 +193,36 @@ PlasmoidItem {
         root.saveEpoch += 1
         root.lastSyncedJson = payload
         const b64 = toUtf8Base64(payload)
-        root.saveSeq += 1
+        // Chunk base64 to <= 64 KiB (multiple of 4) so sh -c never hits Linux MAX_ARG_STRLEN (128 KiB).
+        const chunkSize = 65536
+        const chunks = []
+        for (let i = 0; i < b64.length; i += chunkSize) {
+            chunks.push(b64.slice(i, i + chunkSize))
+        }
+        if (chunks.length === 0) chunks.push("")
+        root.saveChunks = chunks
+        root.saveChunkIdx = 0
         root.saveInFlight = true
         root.saveQueued = false
-        const backup = root.fileCorrupt ? "([ ! -e \"$f\" ] || cp -f \"$f\" \"$f.bak\") && " : ""
+        dispatchSaveChunk()
+    }
+
+    function dispatchSaveChunk() {
+        const idx = root.saveChunkIdx
+        const isFirst = idx === 0
+        const isLast = idx === root.saveChunks.length - 1
+        const chunk = root.saveChunks[idx]
+        root.saveSeq += 1
+        const prep = isFirst ? "mkdir -p \"$d\" && " : ""
+        const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f \"$f\" \"$f.bak\") && " : ""
+        const redir = isFirst ? "> \"$t\"" : ">> \"$t\""
+        const finalize = isLast ? " && mv -f \"$t\" \"$f\"" : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
-        const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks.$$.tmp\"; "
-            + "mkdir -p \"$d\" && " + backup
-            + "(printf %s '" + b64 + "' | base64 -d > \"$t\" && mv -f \"$t\" \"$f\") || { rm -f \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
+        const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks." + root.instanceTag + ".tmp\"; "
+            + prep + backup
+            + "(printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
+        root.activeSaveCmd = cmd
+        saveWatchdog.restart()
         saveSource.connectSource(cmd)
     }
 
@@ -214,6 +240,8 @@ PlasmoidItem {
         const prep = root.dirReady ? "" : "mkdir -p \"$HOME/.local/share/m3-expressive-tasks\" && "
         const cmd = prep + "cat \"$HOME/.local/share/m3-expressive-tasks/tasks.json\" 2>/dev/null || true #r-"
             + root.instanceTag + "-" + root.readSeq
+        root.activeWatchCmd = cmd
+        watchWatchdog.restart()
         watchSource.connectSource(cmd)
     }
 
@@ -237,6 +265,47 @@ PlasmoidItem {
         onTriggered: root.pollNow()
     }
 
+    Timer {
+        id: saveWatchdog
+        interval: 10000
+        repeat: false
+        onTriggered: {
+            if (root.activeSaveCmd.length > 0) {
+                saveSource.disconnectSource(root.activeSaveCmd)
+                root.activeSaveCmd = ""
+            }
+            console.warn("M3 Expressive Tasks: save timed out, resetting save queue")
+            root.lastSyncedJson = ""
+            root.saveChunks = []
+            root.saveChunkIdx = 0
+            root.saveInFlight = false
+            if (root.saveQueued) {
+                root.saveState()
+            } else {
+                syncDebounce.restart()
+            }
+        }
+    }
+
+    Timer {
+        id: watchWatchdog
+        interval: 10000
+        repeat: false
+        onTriggered: {
+            if (root.activeWatchCmd.length > 0) {
+                watchSource.disconnectSource(root.activeWatchCmd)
+                root.activeWatchCmd = ""
+            }
+            console.warn("M3 Expressive Tasks: read timed out, recovering")
+            root.watchInFlight = false
+            root.loaded = true
+            if (root.watchQueued) {
+                root.watchQueued = false
+                syncDebounce.restart()
+            }
+        }
+    }
+
     Plasma5Support.DataSource {
         id: watchSource
         engine: "executable"
@@ -244,6 +313,9 @@ PlasmoidItem {
 
         onNewData: function(sourceName, data) {
             watchSource.disconnectSource(sourceName)
+            if (sourceName !== root.activeWatchCmd) return
+            watchWatchdog.stop()
+            root.activeWatchCmd = ""
             root.watchInFlight = false
             root.dirReady = true
             root.loaded = true
@@ -264,14 +336,39 @@ PlasmoidItem {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
+            saveSource.disconnectSource(sourceName)
+            if (sourceName !== root.activeSaveCmd) return
+            saveWatchdog.stop()
+            root.activeSaveCmd = ""
             const exitOk = data["exit code"] === 0 || data["exit code"] === undefined
             if (!exitOk || (data["stderr"] && data["stderr"].trim().length > 0)) {
                 console.warn("M3 Expressive Tasks save error:", data["stderr"] || ("exit code " + data["exit code"]))
                 root.lastSyncedJson = ""
-            } else {
-                root.fileCorrupt = false
+                root.saveChunks = []
+                root.saveChunkIdx = 0
+                root.saveInFlight = false
+                if (root.saveQueued) {
+                    root.saveState()
+                } else {
+                    syncDebounce.restart()
+                }
+                return
             }
-            saveSource.disconnectSource(sourceName)
+            root.saveChunkIdx += 1
+            if (root.saveChunkIdx < root.saveChunks.length) {
+                if (root.saveQueued) {
+                    root.saveChunks = []
+                    root.saveChunkIdx = 0
+                    root.saveInFlight = false
+                    root.saveState()
+                } else {
+                    root.dispatchSaveChunk()
+                }
+                return
+            }
+            root.fileCorrupt = false
+            root.saveChunks = []
+            root.saveChunkIdx = 0
             root.saveInFlight = false
             if (root.saveQueued) {
                 root.saveState()
