@@ -32,6 +32,7 @@ PlasmoidItem {
     property bool dirReady: false
     property bool fileCorrupt: false
     property double lastReadMs: 0
+    property bool hasSynced: false
     property string lastSyncedJson: ""
     property string lastReadError: ""
     property var saveChunks: []
@@ -132,7 +133,8 @@ PlasmoidItem {
     }
 
     function applyJson(raw) {
-        if (raw === root.lastSyncedJson) return
+        if (root.hasSynced && raw === root.lastSyncedJson) return
+        root.hasSynced = true
         if (raw.length === 0) {
             root.lastSyncedJson = ""
             root.fileCorrupt = false
@@ -206,6 +208,7 @@ PlasmoidItem {
         }
         const payload = escapeLoneSurrogates(JSON.stringify({ seedHue: m3.seedHue, tasks: items }, null, 2))
         root.saveEpoch += 1
+        root.hasSynced = true
         root.lastSyncedJson = payload
         const b64 = toUtf8Base64(payload)
         // Chunk base64 to <= 64 KiB (multiple of 4) so sh -c never hits Linux MAX_ARG_STRLEN (128 KiB).
@@ -236,7 +239,7 @@ PlasmoidItem {
         const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f -- \"$f\" \"$f.bak\") && " : ""
         const redir = isFirst ? "> \"$t\"" : ">> \"$t\""
         const nudge = isLast ? " && { [ \"$sl\" -eq 0 ] || { s=\"$od/.sync." + root.instanceTag + "\"; (: > \"$s\" && rm -f -- \"$s\") 2>/dev/null || true; }; }" : ""
-        const finalize = isLast ? " && mv -f -- \"$t\" \"$f\"" + nudge : ""
+        const finalize = isLast ? " && mv -fT -- \"$t\" \"$f\"" + nudge : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
         const cmd = resolve + prep + guard + backup
             + "(printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f -- \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
@@ -295,6 +298,7 @@ PlasmoidItem {
                 root.activeSaveCmd = ""
             }
             console.warn("M3 Expressive Tasks: save timed out, resetting save queue")
+            root.hasSynced = false
             root.lastSyncedJson = ""
             root.saveChunks = []
             root.saveChunkIdx = 0
@@ -380,6 +384,7 @@ PlasmoidItem {
             const exitOk = data["exit code"] === 0 || data["exit code"] === undefined
             if (!exitOk || (data["stderr"] && data["stderr"].trim().length > 0)) {
                 console.warn("M3 Expressive Tasks save error:", data["stderr"] || ("exit code " + data["exit code"]))
+                root.hasSynced = false
                 root.lastSyncedJson = ""
                 root.saveChunks = []
                 root.saveChunkIdx = 0
