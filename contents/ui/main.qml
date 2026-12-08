@@ -128,21 +128,22 @@ PlasmoidItem {
         }
         try {
             const parsed = JSON.parse(raw)
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.tasks)) {
+                throw new Error("invalid tasks.json schema")
+            }
             root.lastSyncedJson = raw
             root.fileCorrupt = false
             if (typeof parsed.seedHue === "number" && isFinite(parsed.seedHue)) {
                 m3.seedHue = Math.max(0, Math.min(1, parsed.seedHue))
             }
-            if (Array.isArray(parsed.tasks)) {
-                const clean = []
-                for (let i = 0; i < parsed.tasks.length; i++) {
-                    const t = parsed.tasks[i]
-                    if (t && typeof t.text === "string" && t.text.trim().length > 0) {
-                        clean.push({ text: t.text, done: Boolean(t.done) })
-                    }
+            const clean = []
+            for (let i = 0; i < parsed.tasks.length; i++) {
+                const t = parsed.tasks[i]
+                if (t && typeof t.text === "string" && t.text.trim().length > 0) {
+                    clean.push({ text: t.text, done: Boolean(t.done) })
                 }
-                applyTasks(clean)
             }
+            applyTasks(clean)
         } catch (e) {
             // Warn once and back the broken file up on the next save instead of silently overwriting it.
             root.lastSyncedJson = raw
