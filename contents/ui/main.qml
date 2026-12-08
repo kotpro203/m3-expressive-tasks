@@ -33,6 +33,7 @@ PlasmoidItem {
     property bool fileCorrupt: false
     property double lastReadMs: 0
     property string lastSyncedJson: ""
+    property string lastReadError: ""
     property var saveChunks: []
     property int saveChunkIdx: 0
     property string activeSaveCmd: ""
@@ -214,12 +215,13 @@ PlasmoidItem {
         const chunk = root.saveChunks[idx]
         root.saveSeq += 1
         const prep = isFirst ? "mkdir -p \"$d\" && " : ""
+        const guard = isLast ? "if [ -d \"$f\" ]; then echo 'tasks.json is a directory' >&2; exit 1; fi; if [ -e \"$f\" ] && [ ! -r \"$f\" ]; then echo 'tasks.json is not readable' >&2; exit 1; fi; " : ""
         const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f \"$f\" \"$f.bak\") && " : ""
         const redir = isFirst ? "> \"$t\"" : ">> \"$t\""
         const finalize = isLast ? " && mv -f \"$t\" \"$f\"" : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
         const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; t=\"$d/tasks." + root.instanceTag + ".tmp\"; "
-            + prep + backup
+            + prep + guard + backup
             + "(printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
         root.activeSaveCmd = cmd
         saveWatchdog.restart()
@@ -237,8 +239,9 @@ PlasmoidItem {
         root.pollEpoch = root.saveEpoch
         root.lastReadMs = Date.now()
         root.readSeq += 1
-        const prep = root.dirReady ? "" : "mkdir -p \"$HOME/.local/share/m3-expressive-tasks\" && "
-        const cmd = prep + "cat \"$HOME/.local/share/m3-expressive-tasks/tasks.json\" 2>/dev/null || true #r-"
+        const prep = root.dirReady ? "" : "(mkdir -p \"$d\" || exit 2) && "
+        const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; "
+            + prep + "{ [ -e \"$f\" ] || [ -L \"$f\" ] || exit 0; cat \"$f\"; } #r-"
             + root.instanceTag + "-" + root.readSeq
         root.activeWatchCmd = cmd
         watchWatchdog.restart()
@@ -318,12 +321,25 @@ PlasmoidItem {
             if (sourceName !== root.activeWatchCmd) return
             watchWatchdog.stop()
             root.activeWatchCmd = ""
+            const exitCode = data["exit code"]
+            const readOk = exitCode === 0 || exitCode === undefined
             root.watchInFlight = false
-            root.dirReady = true
+            if (exitCode !== 2) root.dirReady = true
             root.loaded = true
-            if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
-                const raw = (data["stdout"] || "").trim()
-                root.applyJson(raw)
+            if (!readOk) {
+                const errText = (data["stderr"] && data["stderr"].trim().length > 0)
+                    ? data["stderr"].trim()
+                    : ("exit code " + exitCode)
+                if (errText !== root.lastReadError) {
+                    root.lastReadError = errText
+                    console.warn("M3 Expressive Tasks read error:", errText)
+                }
+            } else {
+                root.lastReadError = ""
+                if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
+                    const raw = (data["stdout"] || "").trim()
+                    root.applyJson(raw)
+                }
             }
             if (root.saveQueued && !root.saveInFlight) {
                 root.saveState()
