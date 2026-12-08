@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtCore
 import QtQuick
 import QtQuick.Controls as QQC2
@@ -66,7 +68,7 @@ PlasmoidItem {
     }
 
     function addTask(rawText) {
-        const text = rawText.trim()
+        const text = rawText.replace(/[\r\n]+/g, " ").trim()
         if (!text.length) return false
         tasksModel.append({ text: text, done: false })
         recalcDone()
@@ -424,7 +426,7 @@ PlasmoidItem {
 
     fullRepresentation: Item {
         Layout.minimumWidth: 268
-        Layout.minimumHeight: 240
+        Layout.minimumHeight: 256
         Layout.preferredWidth: 320
         Layout.preferredHeight: 400
 
@@ -438,6 +440,13 @@ PlasmoidItem {
             border.width: 1
             border.color: m3.outlineVariant
             clip: true
+
+            Keys.onEscapePressed: function(event) {
+                if (root.paletteOpen) {
+                    root.paletteOpen = false
+                    event.accepted = true
+                }
+            }
 
             HoverHandler {
                 onHoveredChanged: {
@@ -455,10 +464,15 @@ PlasmoidItem {
                 anchors.margins: 18
                 spacing: 12
 
-                // Header: Expressive title + progress pill + color picker toggle
-                RowLayout {
+                // Header + expandable palette grouped so closed palette adds zero extra ColumnLayout spacing.
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 0
+
+                    // Header: Expressive title + progress pill + color picker toggle
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
 
                     Text {
                         text: "Задачи"
@@ -501,9 +515,16 @@ PlasmoidItem {
                         id: colorToggleBtn
                         Layout.preferredWidth: 38
                         Layout.preferredHeight: 38
+                        activeFocusOnTab: true
                         radius: root.paletteOpen ? 12 : 19
                         color: root.paletteOpen ? m3.primaryContainer : m3.surfaceContainerHigh
+                        border.width: activeFocus ? 2 : 0
+                        border.color: m3.primary
                         scale: colorToggleMouse.pressed ? 0.90 : 1.0
+
+                        Keys.onSpacePressed: function(event) { root.paletteOpen = !root.paletteOpen; event.accepted = true }
+                        Keys.onReturnPressed: function(event) { root.paletteOpen = !root.paletteOpen; event.accepted = true }
+                        Keys.onEnterPressed: function(event) { root.paletteOpen = !root.paletteOpen; event.accepted = true }
 
                         Behavior on radius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
                         Behavior on color { ColorAnimation { duration: 200 } }
@@ -526,7 +547,10 @@ PlasmoidItem {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.paletteOpen = !root.paletteOpen
+                            onClicked: {
+                                colorToggleBtn.forceActiveFocus()
+                                root.paletteOpen = !root.paletteOpen
+                            }
                         }
 
                         QQC2.ToolTip.visible: colorToggleMouse.containsMouse
@@ -538,11 +562,21 @@ PlasmoidItem {
                 // Expandable M3 Expressive color swatch bar
                 Item {
                     Layout.fillWidth: true
+                    Layout.topMargin: root.paletteOpen ? 12 : 0
                     Layout.preferredHeight: root.paletteOpen ? 44 : 0
+                    visible: root.paletteOpen || height > 0.5
+                    enabled: root.paletteOpen
                     opacity: root.paletteOpen ? 1.0 : 0.0
                     clip: true
 
                     Behavior on Layout.preferredHeight {
+                        NumberAnimation {
+                            duration: 280
+                            easing.type: root.paletteOpen ? Easing.OutBack : Easing.OutCubic
+                            easing.overshoot: 0.7
+                        }
+                    }
+                    Behavior on Layout.topMargin {
                         NumberAnimation {
                             duration: 280
                             easing.type: root.paletteOpen ? Easing.OutBack : Easing.OutCubic
@@ -570,19 +604,27 @@ PlasmoidItem {
                                 model: m3.swatches
 
                                 delegate: Item {
+                                    id: swatchItem
                                     required property var modelData
                                     readonly property bool selected: Math.abs(m3.seedHue - modelData.hue) < 0.02
 
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
+                                    activeFocusOnTab: root.paletteOpen
+
+                                    Keys.onSpacePressed: function(event) { root.selectHue(swatchItem.modelData.hue); event.accepted = true }
+                                    Keys.onReturnPressed: function(event) { root.selectHue(swatchItem.modelData.hue); event.accepted = true }
+                                    Keys.onEnterPressed: function(event) { root.selectHue(swatchItem.modelData.hue); event.accepted = true }
 
                                     Rectangle {
                                         anchors.centerIn: parent
-                                        width: selected ? 24 : 18
-                                        height: selected ? 24 : 18
+                                        width: swatchItem.selected ? 24 : 18
+                                        height: swatchItem.selected ? 24 : 18
                                         // M3 Expressive shape morphing: circle -> squircle when selected
-                                        radius: selected ? 8 : 9
-                                        color: modelData.preview
+                                        radius: swatchItem.selected ? 8 : 9
+                                        color: swatchItem.modelData.preview
+                                        border.width: swatchItem.activeFocus ? 2 : 0
+                                        border.color: m3.textOnSurface
                                         scale: swatchMouse.pressed ? 0.85 : 1.0
 
                                         Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
@@ -596,7 +638,7 @@ PlasmoidItem {
                                             height: 7
                                             radius: 3.5
                                             color: "#FFFFFF"
-                                            opacity: selected ? 1.0 : 0.0
+                                            opacity: swatchItem.selected ? 1.0 : 0.0
                                             visible: opacity > 0.01
                                             Behavior on opacity { NumberAnimation { duration: 160 } }
                                         }
@@ -607,16 +649,20 @@ PlasmoidItem {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.selectHue(modelData.hue)
+                                        onClicked: {
+                                            swatchItem.forceActiveFocus()
+                                            root.selectHue(swatchItem.modelData.hue)
+                                        }
                                     }
 
-                                    QQC2.ToolTip.visible: swatchMouse.containsMouse
-                                    QQC2.ToolTip.text: modelData.name
+                                    QQC2.ToolTip.visible: root.paletteOpen && swatchMouse.containsMouse
+                                    QQC2.ToolTip.text: swatchItem.modelData.name
                                     QQC2.ToolTip.delay: 500
                                 }
                             }
                         }
                     }
+                }
                 }
 
                 // Segmented M3 Expressive checklist
@@ -676,7 +722,15 @@ PlasmoidItem {
 
                         width: taskList.width
                         height: Math.max(48, taskText.implicitHeight + 22)
+                        activeFocusOnTab: true
                         color: done ? m3.surfaceContainerLow : m3.surfaceContainerHigh
+                        border.width: activeFocus ? 2 : 0
+                        border.color: m3.primary
+
+                        Keys.onSpacePressed: function(event) { root.toggleTask(card.index); event.accepted = true }
+                        Keys.onReturnPressed: function(event) { root.toggleTask(card.index); event.accepted = true }
+                        Keys.onEnterPressed: function(event) { root.toggleTask(card.index); event.accepted = true }
+                        Keys.onDeletePressed: function(event) { root.removeTask(card.index); event.accepted = true }
 
                         topLeftRadius: targetTopRadius
                         topRightRadius: targetTopRadius
@@ -694,7 +748,10 @@ PlasmoidItem {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.toggleTask(card.index)
+                            onClicked: {
+                                card.forceActiveFocus()
+                                root.toggleTask(card.index)
+                            }
                         }
 
                         RowLayout {
@@ -706,8 +763,6 @@ PlasmoidItem {
                             // Expressive Checkbox: rounded square (7px) -> circle (12px) with spring pop
                             Rectangle {
                                 id: checkBox
-                                width: 24
-                                height: 24
                                 Layout.preferredWidth: 24
                                 Layout.preferredHeight: 24
                                 radius: card.done ? 12 : 7
@@ -777,14 +832,19 @@ PlasmoidItem {
                             // Delete button
                             Rectangle {
                                 id: delBtn
-                                width: 30
-                                height: 30
                                 Layout.preferredWidth: 30
                                 Layout.preferredHeight: 30
+                                activeFocusOnTab: true
                                 radius: 15
                                 color: delMouse.containsMouse ? m3.surfaceContainerHighest : "transparent"
-                                opacity: (rowMouse.containsMouse || delMouse.containsMouse) ? 1.0 : 0.35
+                                border.width: activeFocus ? 2 : 0
+                                border.color: m3.primary
+                                opacity: (rowMouse.containsMouse || delMouse.containsMouse || activeFocus) ? 1.0 : 0.35
                                 Layout.alignment: Qt.AlignVCenter
+
+                                Keys.onSpacePressed: function(event) { root.removeTask(card.index); event.accepted = true }
+                                Keys.onReturnPressed: function(event) { root.removeTask(card.index); event.accepted = true }
+                                Keys.onEnterPressed: function(event) { root.removeTask(card.index); event.accepted = true }
 
                                 Behavior on opacity { NumberAnimation { duration: 150 } }
                                 Behavior on color { ColorAnimation { duration: 150 } }
@@ -828,8 +888,10 @@ PlasmoidItem {
                         QQC2.TextField {
                             id: newTaskField
                             anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 14
+                            leftPadding: 14
+                            rightPadding: 14
+                            topPadding: 0
+                            bottomPadding: 0
                             placeholderText: "Новая задача…"
                             placeholderTextColor: m3.textOnSurfaceVariant
                             color: m3.textOnSurface
@@ -840,6 +902,16 @@ PlasmoidItem {
                             verticalAlignment: TextInput.AlignVCenter
                             selectByMouse: true
                             clip: true
+
+                            onTextChanged: {
+                                if (/[\r\n]/.test(text)) {
+                                    const pos = cursorPosition
+                                    const cleaned = text.replace(/[\r\n]+/g, " ")
+                                    const diff = text.length - cleaned.length
+                                    text = cleaned
+                                    cursorPosition = Math.max(0, pos - diff)
+                                }
+                            }
 
                             onAccepted: {
                                 if (root.addTask(text)) {
@@ -854,9 +926,34 @@ PlasmoidItem {
                         id: addBtn
                         Layout.preferredWidth: 44
                         Layout.preferredHeight: 44
+                        activeFocusOnTab: true
                         radius: addMouse.pressed ? 10 : 16
                         color: m3.primary
+                        border.width: activeFocus ? 2 : 0
+                        border.color: m3.textOnSurface
                         scale: addMouse.pressed ? 0.92 : 1.0
+
+                        Keys.onSpacePressed: function(event) {
+                            if (root.addTask(newTaskField.text)) {
+                                newTaskField.text = ""
+                                Qt.callLater(function() { taskList.positionViewAtEnd() })
+                            }
+                            event.accepted = true
+                        }
+                        Keys.onReturnPressed: function(event) {
+                            if (root.addTask(newTaskField.text)) {
+                                newTaskField.text = ""
+                                Qt.callLater(function() { taskList.positionViewAtEnd() })
+                            }
+                            event.accepted = true
+                        }
+                        Keys.onEnterPressed: function(event) {
+                            if (root.addTask(newTaskField.text)) {
+                                newTaskField.text = ""
+                                Qt.callLater(function() { taskList.positionViewAtEnd() })
+                            }
+                            event.accepted = true
+                        }
 
                         Behavior on radius { NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
                         Behavior on color { ColorAnimation { duration: 200 } }
