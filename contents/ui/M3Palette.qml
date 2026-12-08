@@ -11,7 +11,7 @@ QtObject {
     readonly property var swatches: [
         { name: "Rose",      hue: 0.96, preview: "#E85D75" },
         { name: "Tangerine", hue: 0.05, preview: "#E67347" },
-        { name: "Amber",     hue: 0.11, preview: "#D99B26" },
+        { name: "Amber",     hue: 0.11, preview: "#BD8010" },
         { name: "Matcha",    hue: 0.34, preview: "#5FA352" },
         { name: "Teal",      hue: 0.49, preview: "#2A9D8F" },
         { name: "Cobalt",    hue: 0.61, preview: "#4A7CF7" },

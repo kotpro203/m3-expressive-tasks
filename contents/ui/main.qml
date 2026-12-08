@@ -665,10 +665,14 @@ PlasmoidItem {
 
                         readonly property bool isFirst: index === 0
                         readonly property bool isLast: index === tasksModel.count - 1
+                        readonly property bool prevDone: (root.doneCount >= 0 && tasksModel.count > 0 && index > 0)
+                            ? Boolean(tasksModel.get(index - 1).done) : false
+                        readonly property bool nextDone: (root.doneCount >= 0 && index >= 0 && index < tasksModel.count - 1)
+                            ? Boolean(tasksModel.get(index + 1).done) : false
 
-                        // M3 Expressive segmented corners: outer 20px, inner 4px; morphs to uniform 16px when checked
-                        readonly property real targetTopRadius: done ? 16 : (isFirst ? 20 : 4)
-                        readonly property real targetBottomRadius: done ? 16 : (isLast ? 20 : 4)
+                        // M3 Expressive segmented corners: outer 20px (at list ends or adjacent to checked pill), inner 4px; morphs to uniform 16px when checked
+                        readonly property real targetTopRadius: done ? 16 : ((isFirst || prevDone) ? 20 : 4)
+                        readonly property real targetBottomRadius: done ? 16 : ((isLast || nextDone) ? 20 : 4)
 
                         width: taskList.width
                         height: Math.max(48, taskText.implicitHeight + 22)
@@ -760,7 +764,6 @@ PlasmoidItem {
                                 text: card.text
                                 textFormat: Text.PlainText
                                 color: card.done ? m3.textOnSurfaceVariant : m3.textOnSurface
-                                opacity: card.done ? 0.65 : 1.0
                                 font.pixelSize: 14
                                 font.weight: card.done ? Font.Normal : Font.Medium
                                 font.strikeout: card.done
@@ -769,7 +772,6 @@ PlasmoidItem {
                                 Layout.alignment: Qt.AlignVCenter
 
                                 Behavior on color { ColorAnimation { duration: 180 } }
-                                Behavior on opacity { NumberAnimation { duration: 180 } }
                             }
 
                             // Delete button
@@ -831,6 +833,8 @@ PlasmoidItem {
                             placeholderText: "Новая задача…"
                             placeholderTextColor: m3.textOnSurfaceVariant
                             color: m3.textOnSurface
+                            selectionColor: m3.primaryContainer
+                            selectedTextColor: m3.textOnPrimaryContainer
                             font.pixelSize: 14
                             background: Item {}
                             verticalAlignment: TextInput.AlignVCenter
@@ -858,20 +862,20 @@ PlasmoidItem {
                         Behavior on color { ColorAnimation { duration: 200 } }
                         Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutBack } }
 
-                        // Geometric "+" avoids font baseline offset
+                        // Geometric "+" avoids font baseline offset and stays pixel-symmetric at 1x/1.5x/2x
                         Rectangle {
                             anchors.centerIn: parent
                             width: 14
-                            height: 2.4
-                            radius: 1.2
+                            height: 2
+                            radius: 1
                             color: m3.textOnPrimary
                             Behavior on color { ColorAnimation { duration: 180 } }
                         }
                         Rectangle {
                             anchors.centerIn: parent
-                            width: 2.4
+                            width: 2
                             height: 14
-                            radius: 1.2
+                            radius: 1
                             color: m3.textOnPrimary
                             Behavior on color { ColorAnimation { duration: 180 } }
                         }
