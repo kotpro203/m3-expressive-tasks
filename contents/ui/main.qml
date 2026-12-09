@@ -770,7 +770,8 @@ PlasmoidItem {
                                 color: card.done ? m3.primary : "transparent"
                                 border.width: card.done ? 0 : 2
                                 border.color: m3.outline
-                                Layout.alignment: Qt.AlignVCenter
+                                Layout.alignment: Qt.AlignTop
+                                Layout.topMargin: 12
 
                                 Behavior on radius { NumberAnimation { duration: 280; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
                                 Behavior on color { ColorAnimation { duration: 180 } }
@@ -842,7 +843,8 @@ PlasmoidItem {
                                 border.width: activeFocus ? 2 : 0
                                 border.color: m3.primary
                                 opacity: (rowMouse.containsMouse || delMouse.containsMouse || activeFocus) ? 1.0 : 0.35
-                                Layout.alignment: Qt.AlignVCenter
+                                Layout.alignment: Qt.AlignTop
+                                Layout.topMargin: 9
 
                                 Keys.onSpacePressed: function(event) { root.removeTask(card.index); event.accepted = true }
                                 Keys.onReturnPressed: function(event) { root.removeTask(card.index); event.accepted = true }
