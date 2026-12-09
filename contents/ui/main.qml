@@ -723,6 +723,7 @@ PlasmoidItem {
                         width: taskList.width
                         height: Math.max(48, taskText.implicitHeight + 22)
                         activeFocusOnTab: true
+                        onActiveFocusChanged: if (activeFocus && card.index >= 0) taskList.positionViewAtIndex(card.index, ListView.Contain)
                         color: done ? m3.surfaceContainerLow : m3.surfaceContainerHigh
                         border.width: activeFocus ? 2 : 0
                         border.color: m3.primary
@@ -835,6 +836,7 @@ PlasmoidItem {
                                 Layout.preferredWidth: 30
                                 Layout.preferredHeight: 30
                                 activeFocusOnTab: true
+                                onActiveFocusChanged: if (activeFocus && card.index >= 0) taskList.positionViewAtIndex(card.index, ListView.Contain)
                                 radius: 15
                                 color: delMouse.containsMouse ? m3.surfaceContainerHighest : "transparent"
                                 border.width: activeFocus ? 2 : 0
