@@ -443,7 +443,10 @@ PlasmoidItem {
 
             Keys.onEscapePressed: function(event) {
                 if (root.paletteOpen) {
+                    const restoreFocus = paletteBar.activeFocus
                     root.paletteOpen = false
+                    if (restoreFocus)
+                        colorToggleBtn.forceActiveFocus()
                     event.accepted = true
                 }
             }
@@ -560,7 +563,8 @@ PlasmoidItem {
                 }
 
                 // Expandable M3 Expressive color swatch bar
-                Item {
+                FocusScope {
+                    id: paletteBar
                     Layout.fillWidth: true
                     Layout.topMargin: root.paletteOpen ? 12 : 0
                     Layout.preferredHeight: root.paletteOpen ? 44 : 0
