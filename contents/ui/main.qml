@@ -564,7 +564,7 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     Layout.topMargin: root.paletteOpen ? 12 : 0
                     Layout.preferredHeight: root.paletteOpen ? 44 : 0
-                    visible: root.paletteOpen || height > 0.5
+                    visible: root.paletteOpen || height > 0
                     enabled: root.paletteOpen
                     opacity: root.paletteOpen ? 1.0 : 0.0
                     clip: true
