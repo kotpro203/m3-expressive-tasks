@@ -243,8 +243,8 @@ PlasmoidItem {
         const nudge = isLast ? " && { [ \"$sl\" -eq 0 ] || { s=\"$od/.sync." + root.instanceTag + "\"; (: > \"$s\" && rm -f -- \"$s\") 2>/dev/null || true; }; }" : ""
         const finalize = isLast ? " && mv -fT -- \"$t\" \"$f\"" + nudge : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
-        const cmd = resolve + prep + guard + backup
-            + "(printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f -- \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
+        const cmd = resolve + prep
+            + "(" + guard + backup + "printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f -- \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
         root.activeSaveCmd = cmd
         saveWatchdog.restart()
         saveSource.connectSource(cmd)
