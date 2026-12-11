@@ -36,6 +36,9 @@ PlasmoidItem {
     property double lastReadMs: 0
     property bool hasSynced: false
     property string lastSyncedJson: ""
+    property string lastGoodJson: ""
+    property bool revertPending: false
+    property bool dirRecreated: false
     property string lastReadError: ""
     property var saveChunks: []
     property int saveChunkIdx: 0
@@ -139,6 +142,7 @@ PlasmoidItem {
         root.hasSynced = true
         if (raw.length === 0) {
             root.lastSyncedJson = ""
+            root.lastGoodJson = ""
             root.fileCorrupt = false
             applyTasks([])
             return
@@ -149,6 +153,7 @@ PlasmoidItem {
                 throw new Error("invalid tasks.json schema")
             }
             root.lastSyncedJson = raw
+            root.lastGoodJson = raw
             root.fileCorrupt = false
             if (typeof parsed.seedHue === "number" && isFinite(parsed.seedHue)) {
                 m3.seedHue = Math.max(0, Math.min(1, parsed.seedHue))
@@ -224,6 +229,7 @@ PlasmoidItem {
         root.saveChunkIdx = 0
         root.saveInFlight = true
         root.saveQueued = false
+        root.dirRecreated = false
         dispatchSaveChunk()
     }
 
@@ -236,7 +242,7 @@ PlasmoidItem {
         const resolve = "od=\"$HOME/.local/share/m3-expressive-tasks\"; d=\"$od\"; f=\"$d/tasks.json\"; sl=0; "
             + "if [ -L \"$f\" ]; then sl=1; f=\"$(readlink -f -- \"$f\")\" || { echo 'broken tasks.json symlink' >&2; exit 1; }; d=\"$(dirname -- \"$f\")\"; fi; "
             + "t=\"$d/tasks." + root.instanceTag + ".tmp\"; "
-        const prep = isFirst ? "mkdir -p -- \"$d\" && " : ""
+        const prep = isFirst ? "mk=0; [ -d \"$od\" ] || mk=1; mkdir -p -- \"$d\" && { [ \"$mk\" -eq 0 ] || echo RECREATED; } && " : ""
         const guard = isLast ? "if [ -d \"$f\" ]; then echo 'tasks.json is a directory' >&2; exit 1; fi; if [ -e \"$f\" ] && [ ! -r \"$f\" ]; then echo 'tasks.json is not readable' >&2; exit 1; fi; " : ""
         const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f -- \"$f\" \"$f.bak\") && " : ""
         const redir = isFirst ? "> \"$t\"" : ">> \"$t\""
@@ -261,7 +267,9 @@ PlasmoidItem {
         root.pollEpoch = root.saveEpoch
         root.lastReadMs = Date.now()
         root.readSeq += 1
-        const prep = root.dirReady ? "" : "(mkdir -p \"$d\" || exit 2) && "
+        const prep = root.loaded
+            ? "[ -d \"$d\" ] || exit 3; "
+            : "(mkdir -p \"$d\" || exit 2) && "
         const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; "
             + prep + "{ [ -e \"$f\" ] || [ -L \"$f\" ] || exit 0; cat \"$f\"; } #r-"
             + root.instanceTag + "-" + root.readSeq
@@ -283,6 +291,18 @@ PlasmoidItem {
         onStatusChanged: if (root.dirReady && status === FolderListModel.Ready) syncDebounce.restart()
     }
 
+    // Fallback watcher on ~/.local/share only while storage dir is missing (e.g. after external rm -rf).
+    FolderListModel {
+        id: parentWatcher
+        folder: (root.loaded && !root.dirReady)
+            ? StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/share"
+            : ""
+        showDirs: true
+        showFiles: false
+        onCountChanged: if (root.loaded && !root.dirReady) syncDebounce.restart()
+        onStatusChanged: if (root.loaded && !root.dirReady && status === FolderListModel.Ready) syncDebounce.restart()
+    }
+
     Timer {
         id: syncDebounce
         interval: 40
@@ -302,6 +322,8 @@ PlasmoidItem {
             console.warn("M3 Expressive Tasks: save timed out, resetting save queue")
             root.hasSynced = false
             root.lastSyncedJson = ""
+            root.revertPending = true
+            root.dirRecreated = false
             root.saveChunks = []
             root.saveChunkIdx = 0
             root.saveInFlight = false
@@ -345,11 +367,19 @@ PlasmoidItem {
             watchWatchdog.stop()
             root.activeWatchCmd = ""
             const exitCode = data["exit code"]
+            const dirMissing = exitCode === 3
             const readOk = exitCode === 0 || exitCode === undefined
             root.watchInFlight = false
-            if (exitCode !== 2) root.dirReady = true
             root.loaded = true
-            if (!readOk) {
+            if (dirMissing) {
+                root.dirReady = false
+                root.lastReadError = ""
+                root.revertPending = false
+                if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
+                    root.applyJson("")
+                }
+            } else if (!readOk) {
+                if (exitCode !== 2) root.dirReady = true
                 const errText = (data["stderr"] && data["stderr"].trim().length > 0)
                     ? data["stderr"].trim()
                     : ("exit code " + exitCode)
@@ -357,8 +387,16 @@ PlasmoidItem {
                     root.lastReadError = errText
                     console.warn("M3 Expressive Tasks read error:", errText)
                 }
+                if (root.revertPending && !root.saveInFlight && !root.saveQueued) {
+                    root.revertPending = false
+                    root.applyJson(root.lastGoodJson)
+                    root.hasSynced = false
+                    root.lastSyncedJson = ""
+                }
             } else {
+                root.dirReady = true
                 root.lastReadError = ""
+                root.revertPending = false
                 if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
                     const raw = (data["stdout"] || "").trim()
                     root.applyJson(raw)
@@ -388,6 +426,8 @@ PlasmoidItem {
                 console.warn("M3 Expressive Tasks save error:", data["stderr"] || ("exit code " + data["exit code"]))
                 root.hasSynced = false
                 root.lastSyncedJson = ""
+                root.revertPending = true
+                root.dirRecreated = false
                 root.saveChunks = []
                 root.saveChunkIdx = 0
                 root.saveInFlight = false
@@ -397,6 +437,9 @@ PlasmoidItem {
                     syncDebounce.restart()
                 }
                 return
+            }
+            if ((data["stdout"] || "").indexOf("RECREATED") !== -1) {
+                root.dirRecreated = true
             }
             root.saveChunkIdx += 1
             if (root.saveChunkIdx < root.saveChunks.length) {
@@ -411,9 +454,17 @@ PlasmoidItem {
                 return
             }
             root.fileCorrupt = false
+            root.lastGoodJson = root.lastSyncedJson
+            root.revertPending = false
+            const recreated = root.dirRecreated
+            root.dirRecreated = false
             root.saveChunks = []
             root.saveChunkIdx = 0
             root.saveInFlight = false
+            if (recreated) {
+                root.dirReady = false
+                Qt.callLater(function() { root.dirReady = true })
+            }
             if (root.saveQueued) {
                 root.saveState()
             } else {
@@ -425,10 +476,33 @@ PlasmoidItem {
     Component.onCompleted: pollNow()
 
     fullRepresentation: Item {
+        id: fullRep
         Layout.minimumWidth: 268
         Layout.minimumHeight: 256
         Layout.preferredWidth: 320
         Layout.preferredHeight: 400
+
+        function removeTaskWithFocus(idx, focusDeleteBtn) {
+            root.removeTask(idx)
+            Qt.callLater(function() {
+                if (tasksModel.count === 0) {
+                    newTaskField.forceActiveFocus()
+                    return
+                }
+                const nextIdx = Math.min(idx, tasksModel.count - 1)
+                taskList.positionViewAtIndex(nextIdx, ListView.Contain)
+                const item = taskList.itemAtIndex(nextIdx)
+                if (!item) {
+                    newTaskField.forceActiveFocus()
+                    return
+                }
+                if (focusDeleteBtn && typeof item["focusDeleteButton"] === "function") {
+                    item["focusDeleteButton"]()
+                } else {
+                    item.forceActiveFocus()
+                }
+            })
+        }
 
         // Outer M3 Expressive container (Extra Large Increased: 32px radius)
         Rectangle {
@@ -713,6 +787,10 @@ PlasmoidItem {
                         required property string text
                         required property bool done
 
+                        function focusDeleteButton() {
+                            delBtn.forceActiveFocus()
+                        }
+
                         readonly property bool isFirst: index === 0
                         readonly property bool isLast: index === tasksModel.count - 1
                         readonly property bool prevDone: (root.doneCount >= 0 && tasksModel.count > 0 && index > 0)
@@ -735,7 +813,7 @@ PlasmoidItem {
                         Keys.onSpacePressed: function(event) { root.toggleTask(card.index); event.accepted = true }
                         Keys.onReturnPressed: function(event) { root.toggleTask(card.index); event.accepted = true }
                         Keys.onEnterPressed: function(event) { root.toggleTask(card.index); event.accepted = true }
-                        Keys.onDeletePressed: function(event) { root.removeTask(card.index); event.accepted = true }
+                        Keys.onDeletePressed: function(event) { fullRep.removeTaskWithFocus(card.index, false); event.accepted = true }
 
                         topLeftRadius: targetTopRadius
                         topRightRadius: targetTopRadius
@@ -850,9 +928,9 @@ PlasmoidItem {
                                 Layout.alignment: Qt.AlignTop
                                 Layout.topMargin: 9
 
-                                Keys.onSpacePressed: function(event) { root.removeTask(card.index); event.accepted = true }
-                                Keys.onReturnPressed: function(event) { root.removeTask(card.index); event.accepted = true }
-                                Keys.onEnterPressed: function(event) { root.removeTask(card.index); event.accepted = true }
+                                Keys.onSpacePressed: function(event) { fullRep.removeTaskWithFocus(card.index, true); event.accepted = true }
+                                Keys.onReturnPressed: function(event) { fullRep.removeTaskWithFocus(card.index, true); event.accepted = true }
+                                Keys.onEnterPressed: function(event) { fullRep.removeTaskWithFocus(card.index, true); event.accepted = true }
 
                                 Behavior on opacity { NumberAnimation { duration: 150 } }
                                 Behavior on color { ColorAnimation { duration: 150 } }
